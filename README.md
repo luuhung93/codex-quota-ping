@@ -1,6 +1,6 @@
 # Codex Quota Ping
 
-A standalone CLIProxyAPI plugin for one opt-in Codex OAuth credential. It reads quota on startup and once an hour while waiting for the next 18,000-second window. Near the reported `reset_at`, it schedules quota checks at minutes 1 through 5 after reset. After observing a fresh, unused window, it sends one Codex Responses request with the input `hi` and the instruction `Reply with OK.` The first observation establishes a baseline. Rollovers older than five minutes, used windows, and exhausted quotas are skipped.
+A standalone CLIProxyAPI plugin for selected Codex OAuth accounts. Each enabled account reads quota on startup and once an hour while waiting for the next 18,000-second window. Near the reported `reset_at`, it schedules quota checks at minutes 1 through 5 after reset. After observing a fresh, unused window, it sends one Codex Responses request with the input `hi` and the instruction `Reply with OK.` The first observation establishes a baseline. Rollovers older than five minutes, used windows, and exhausted quotas are skipped.
 
 The plugin calls the existing loopback Management API. CLIProxyAPI resolves the selected credential and the configured proxy for both upstream requests. The plugin uses a management key from the server environment. It does not read credential files or store OAuth tokens. The Responses request uses `store: false`, and it consumes model quota.
 
@@ -15,7 +15,7 @@ plugins:
     - "https://raw.githubusercontent.com/luuhung93/codex-quota-ping/main/registry.json"
 ```
 
-Install **Codex Quota Ping** in the Plugin Store. Release v0.1.1 provides bundles for macOS ARM64 and glibc-based Linux on AMD64 and ARM64. Complete the credential and worker configuration below after installing.
+Install **Codex Quota Ping** in the Plugin Store. Published bundles are available for macOS ARM64 and glibc-based Linux on AMD64 and ARM64. Per-account controls require v0.2.0 or later.
 
 ## Build manually
 
@@ -47,11 +47,12 @@ plugins:
       enabled: true
       run: false
       management-url: http://127.0.0.1:8317
-      auth-index: "<auth_index from GET /v0/management/auth-files>"
       model: gpt-5.6-terra
       state-file: "/absolute/private/state/directory/codex-quota-ping.json"
 ```
 
-Use a model available to the selected Codex account that supports reasoning effort `none`. With the management key, check `GET /v0/management/plugins` for `registered: true` and `effective_enabled: true`. Then set `run: true` to start polling. The authenticated endpoint `GET /v0/management/plugins/codex-quota-ping/status` reports whether the worker is configured and its last observed `reset_at` in UTC, when available. Set `run: false` to stop it. Restart the service when replacing the shared library.
+Use a model available to the selected Codex accounts that supports reasoning effort `none`. In Management Center, open **Codex Quota Ping** under the plugin menus, or open `/v0/resource/plugins/codex-quota-ping/accounts` on the server. Enter the management key, select the accounts to ping and enable the worker. The page keeps the key in memory for that visit. All new accounts start with Auto Ping off.
 
-The state file and its adjacent lock coordinate attempts across reloads and restarts on one machine. The plugin records the window and attempt time before the model request. Each window gets at most one attempt, including failed or ambiguous requests. A 10-minute cooldown applies to the configured account even if the reported reset timestamp changes again. Run a single instance for the selected account unless the instances share one local state directory. The Windows loader is outside this example's scope.
+The page saves each selection as `account-<auth_index>: true` or `false` under `plugins.configs.codex-quota-ping`. The old `auth-index` stays selected unless its own switch is set to `false`. Set `run: false` to pause every account. The authenticated endpoint `GET /v0/management/plugins/codex-quota-ping/status` reports observed reset times by auth index in UTC.
+
+The state file and its adjacent lock coordinate attempts across reloads and restarts on one machine. Existing single-account state is read on upgrade. The plugin records the window and attempt time before the model request. Each account and window gets at most one attempt, including failed or ambiguous requests. A 10-minute cooldown applies independently to each account even if the reported reset timestamp changes again. Use a single instance unless the instances share one local state file. Keep a backup of the state file before upgrading if you may go back to v0.1.x.

@@ -35,9 +35,11 @@ import "C"
 
 import (
 	"context"
+	_ "embed"
 	"encoding/json"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -49,12 +51,21 @@ import (
 
 const pluginID = "codex-quota-ping"
 
-var worker struct {
-	sync.Mutex
+//go:embed accounts.html
+var accountsPage []byte
+
+type accountWorker struct {
+	cfg     config
+	key     string
 	cancel  context.CancelFunc
 	done    chan struct{}
 	resetAt atomic.Int64
 }
+
+var workers = struct {
+	sync.Mutex
+	byIndex map[string]*accountWorker
+}{byIndex: make(map[string]*accountWorker)}
 
 func main() {}
 
@@ -102,7 +113,7 @@ func cliproxyPluginFree(ptr unsafe.Pointer, len C.size_t) {
 
 //export cliproxyPluginShutdown
 func cliproxyPluginShutdown() {
-	setWorker(config{}, "")
+	setWorkers(config{}, "")
 }
 
 func handleMethod(method string, raw []byte) ([]byte, error) {
@@ -121,45 +132,78 @@ func handleMethod(method string, raw []byte) ([]byte, error) {
 		key := strings.TrimSpace(os.Getenv("CPA_QUOTA_PING_MANAGEMENT_KEY"))
 		if cfg.Run {
 			if err := cfg.validate(key); err != nil {
+				setWorkers(config{}, "")
 				return nil, err
 			}
 		}
-		setWorker(cfg, key)
-		return []byte(`{"ok":true,"result":{"schema_version":1,"metadata":{"Name":"Codex Quota Ping","Version":"0.1.1","Author":"luuhung93","GitHubRepository":"https://github.com/luuhung93/codex-quota-ping"},"capabilities":{"management_api":true}}}`), nil
+		setWorkers(cfg, key)
+		return []byte(`{"ok":true,"result":{"schema_version":1,"metadata":{"Name":"Codex Quota Ping","Version":"0.2.0","Author":"luuhung93","GitHubRepository":"https://github.com/luuhung93/codex-quota-ping"},"capabilities":{"management_api":true}}}`), nil
 	case "management.register":
-		return []byte(`{"ok":true,"result":{"routes":[{"Method":"GET","Path":"/plugins/codex-quota-ping/status"}]}}`), nil
+		return []byte(`{"ok":true,"result":{"routes":[{"Method":"GET","Path":"/plugins/codex-quota-ping/status"}],"resources":[{"Path":"/accounts","Menu":"Codex Quota Ping","Description":"Manage Auto Ping for each Codex OAuth credential."}]}}`), nil
 	case "management.handle":
-		worker.Lock()
-		status := map[string]any{"worker_configured": worker.cancel != nil}
-		if resetAt := worker.resetAt.Load(); resetAt > 0 {
-			status["reset_at"] = time.Unix(resetAt, 0).UTC().Format(time.RFC3339)
+		var request struct{ Path string }
+		if err := json.Unmarshal(raw, &request); err != nil {
+			return nil, err
 		}
-		worker.Unlock()
+		if request.Path == "/v0/resource/plugins/codex-quota-ping/accounts" {
+			return managementResponse("text/html; charset=utf-8", accountsPage)
+		}
+		workers.Lock()
+		status := map[string]any{"worker_configured": len(workers.byIndex) > 0}
+		if len(workers.byIndex) > 0 {
+			resets := make(map[string]string, len(workers.byIndex))
+			for index, worker := range workers.byIndex {
+				resets[index] = ""
+				if resetAt := worker.resetAt.Load(); resetAt > 0 {
+					resets[index] = time.Unix(resetAt, 0).UTC().Format(time.RFC3339)
+					if len(workers.byIndex) == 1 {
+						status["reset_at"] = resets[index]
+					}
+				}
+			}
+			status["accounts"] = resets
+		}
+		workers.Unlock()
 		body, _ := json.Marshal(status)
-		return json.Marshal(map[string]any{"ok": true, "result": map[string]any{
-			"StatusCode": 200, "Headers": map[string][]string{"Content-Type": {"application/json"}}, "Body": body,
-		}})
+		return managementResponse("application/json", body)
 	default:
 		return errorEnvelope("unknown method"), nil
 	}
 }
 
-func setWorker(cfg config, key string) {
-	worker.Lock()
-	defer worker.Unlock()
-	if worker.cancel != nil {
+func managementResponse(contentType string, body []byte) ([]byte, error) {
+	return json.Marshal(map[string]any{"ok": true, "result": map[string]any{
+		"StatusCode": 200,
+		"Headers":    map[string][]string{"Content-Type": {contentType}, "Cache-Control": {"no-store"}},
+		"Body":       body,
+	}})
+}
+
+func setWorkers(cfg config, key string) {
+	workers.Lock()
+	defer workers.Unlock()
+	selected := cfg.selectedAccounts()
+	for index, worker := range workers.byIndex {
+		if slices.Contains(selected, index) && worker.key == key && worker.cfg.ManagementURL == cfg.ManagementURL &&
+			worker.cfg.Model == cfg.Model && worker.cfg.StateFile == cfg.StateFile {
+			continue
+		}
 		worker.cancel()
 		<-worker.done
-		worker.cancel = nil
+		delete(workers.byIndex, index)
 	}
-	worker.resetAt.Store(0)
-	if cfg.Run {
+	for _, index := range selected {
+		if workers.byIndex[index] != nil {
+			continue
+		}
 		ctx, cancel := context.WithCancel(context.Background())
-		done := make(chan struct{})
-		worker.cancel, worker.done = cancel, done
+		accountCfg := cfg
+		accountCfg.AuthIndex, accountCfg.AccountSwitches = index, nil
+		worker := &accountWorker{cfg: accountCfg, key: key, cancel: cancel, done: make(chan struct{})}
+		workers.byIndex[index] = worker
 		go func() {
-			defer close(done)
-			cfg.run(ctx, key)
+			defer close(worker.done)
+			worker.cfg.run(ctx, worker.key, &worker.resetAt)
 		}()
 	}
 }

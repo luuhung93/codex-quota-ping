@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>Codex Quota Ping</title>
+  <style>
+    :root { color-scheme: light dark; font: 1rem/1.5 system-ui, sans-serif; }
+    body { margin: 0; color: CanvasText; background: Canvas; }
+    main { max-width: 42rem; margin: auto; padding: 1.5rem; }
+    h1 { font-size: 1.5rem; margin: 0 0 1.25rem; }
+    form, label { display: flex; align-items: center; flex-wrap: wrap; gap: .65rem; }
+    form > label { flex-basis: 100%; }
+    input, button { font: inherit; }
+    input[type=password], button { padding: .38rem .6rem; }
+    input[type=checkbox] { width: 1.1rem; height: 1.1rem; margin: 0; }
+    fieldset { border: 0; margin: 1rem 0; padding: 0; min-width: 0; }
+    legend { padding: 0; font-weight: 600; }
+    ul { padding: 0; margin-top: .5rem; list-style: none; }
+    li label { border-top: 1px solid color-mix(in srgb, CanvasText 20%, Canvas); padding: .65rem 0; }
+    li span { flex: 1 1 12rem; overflow-wrap: anywhere; }
+    small { display: block; margin-top: .3rem; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Codex Quota Ping</h1>
+    <form id="connect">
+      <label for="management-key">CLIProxyAPI management key</label>
+      <input id="management-key" type="password" autocomplete="off" required>
+      <button type="submit">Load accounts</button>
+    </form>
+    <p id="message" role="status"></p>
+    <section id="settings" hidden>
+      <label><input id="worker" type="checkbox"> Enable quota worker</label>
+      <small id="setup" hidden>Set management-url, model, state-file, and CPA_QUOTA_PING_MANAGEMENT_KEY on the server before starting the worker.</small>
+      <fieldset>
+        <legend>Auto Ping by account</legend>
+        <ul id="accounts"></ul>
+      </fieldset>
+    </section>
+  </main>
+  <script>
+    const form = document.querySelector('#connect');
+    const input = document.querySelector('#management-key');
+    const message = document.querySelector('#message');
+    const settings = document.querySelector('#settings');
+    const worker = document.querySelector('#worker');
+    const setup = document.querySelector('#setup');
+    const accounts = document.querySelector('#accounts');
+    const configPath = '/v0/management/plugins/codex-quota-ping/config';
+    let key = '';
+
+    async function request(path, patch) {
+      const options = { headers: { 'X-Management-Key': key }, redirect: 'error', cache: 'no-store' };
+      if (patch) {
+        options.method = 'PATCH';
+        options.headers['Content-Type'] = 'application/json';
+        options.body = JSON.stringify(patch);
+      }
+      const response = await fetch(path, options);
+      if (response.status === 401 || response.status === 403) {
+        settings.hidden = true;
+        form.hidden = false;
+        key = '';
+        throw new Error('Management key rejected. Enter the key again.');
+      }
+      if (!response.ok) throw new Error('CLIProxyAPI returned HTTP ' + response.status + '.');
+      return response.json();
+    }
+
+    function saveSwitch(input, field, locked = false) {
+      const desired = input.checked;
+      input.disabled = true;
+      message.textContent = 'Saving…';
+      return request(configPath, { [field]: desired }).then(() => {
+        message.textContent = 'Saved.';
+      }).catch(error => {
+        input.checked = !desired;
+        message.textContent = error.message;
+      }).finally(() => {
+        input.disabled = locked && !input.checked;
+      });
+    }
+
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      key = input.value.trim();
+      input.value = '';
+      const submit = form.querySelector('button');
+      submit.disabled = true;
+      message.textContent = 'Loading accounts…';
+      try {
+        const [config, data] = await Promise.all([request(configPath), request('/v0/management/auth-files')]);
+        worker.checked = config.run === true;
+        const needsSetup = !config['management-url'] || !config.model || !config['state-file'];
+        setup.hidden = !needsSetup;
+        worker.disabled = needsSetup && !worker.checked;
+        worker.onchange = () => saveSwitch(worker, 'run', needsSetup);
+        accounts.replaceChildren();
+        for (const account of data.files ?? []) {
+          const index = account.auth_index;
+          if (account.provider !== 'codex' || account.account_type !== 'oauth' ||
+              !account.id_token?.chatgpt_account_id || !/^[a-f0-9]{16}$/.test(index)) continue;
+          const field = 'account-' + index;
+          const disabled = account.disabled === true || account.status === 'disabled';
+          const item = document.createElement('li');
+          const label = document.createElement('label');
+          const title = document.createElement('span');
+          const toggle = document.createElement('input');
+          title.textContent = (account.name || account.label || index) + (disabled ? ' (credential disabled)' : '');
+          toggle.type = 'checkbox';
+          toggle.checked = config[field] ?? (config['auth-index'] === index);
+          toggle.disabled = disabled && !toggle.checked;
+          toggle.onchange = () => saveSwitch(toggle, field, disabled);
+          label.append(title, toggle);
+          item.append(label);
+          accounts.append(item);
+        }
+        message.textContent = accounts.children.length ? '' : 'No Codex OAuth accounts were found.';
+        form.hidden = true;
+        settings.hidden = false;
+      } catch (error) {
+        key = '';
+        message.textContent = error.message;
+      } finally {
+        submit.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>

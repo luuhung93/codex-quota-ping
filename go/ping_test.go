@@ -5,11 +5,88 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
+	"reflect"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"gopkg.in/yaml.v3"
 )
+
+func TestAccountSwitchesPreserveAndOverrideLegacySelection(t *testing.T) {
+	var cfg config
+	if err := yaml.Unmarshal([]byte("run: true\nauth-index: abcdefabcdefabcd\n"), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.selectedAccounts(); !reflect.DeepEqual(got, []string{"abcdefabcdefabcd"}) {
+		t.Fatalf("legacy selection = %v", got)
+	}
+	raw := []byte("run: true\nauth-index: abcdefabcdefabcd\naccount-abcdefabcdefabcd: false\naccount-0123456789abcdef: true\naccount-1111111111111111: true\naccount-invalid: true\n")
+	cfg = config{}
+	if err := yaml.Unmarshal(raw, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.selectedAccounts(); !reflect.DeepEqual(got, []string{"0123456789abcdef", "1111111111111111"}) {
+		t.Fatalf("selected accounts = %v", got)
+	}
+	cfg.Run = false
+	if got := cfg.selectedAccounts(); len(got) != 0 {
+		t.Fatalf("master paused but selected %v", got)
+	}
+}
+
+func TestQuotaStateRetainsLegacyAndKeepsAccountsIndependent(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	if err := os.WriteFile(path, []byte(`{"account_id":"old","reset_at":50100,"last_attempt_at":49950}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct {
+		account      string
+		now, resetAt int64
+		want         bool
+	}{
+		{"other", 50000, 50100, false},
+		{"old", 50160, 68000, false},
+		{"other", 50160, 68000, true},
+		{"other", 50161, 68000, false},
+	} {
+		due, err := claimWindow(path, step.account, quotaWindow{ResetAt: step.resetAt}, true, step.now)
+		if err != nil || due != step.want {
+			t.Fatalf("%s at %d: due = %v, err = %v; want %v", step.account, step.now, due, err, step.want)
+		}
+	}
+}
+
+func TestAccountChangeKeepsOtherWorkerRunning(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"plugins":[]}`))
+	}))
+	defer server.Close()
+	t.Cleanup(func() { setWorkers(config{}, "") })
+	const first = "0123456789abcdef"
+	const second = "1111111111111111"
+	cfg := config{
+		Run: true, ManagementURL: server.URL, Model: "test", StateFile: filepath.Join(t.TempDir(), "state.json"),
+		AccountSwitches: map[string]any{"account-" + first: true, "account-" + second: true},
+	}
+	setWorkers(cfg, "test")
+	firstWorker, secondWorker := workers.byIndex[first], workers.byIndex[second]
+	if firstWorker == nil || secondWorker == nil {
+		t.Fatal("expected a worker for each enabled account")
+	}
+	cfg.AccountSwitches["account-"+second] = false
+	setWorkers(cfg, "test")
+	if workers.byIndex[first] != firstWorker || workers.byIndex[second] != nil {
+		t.Fatal("turning off the second account modified the first worker")
+	}
+	select {
+	case <-secondWorker.done:
+	default:
+		t.Fatal("disabled account is still running")
+	}
+}
 
 func TestPingSendsOnceAfterFiveHourRollover(t *testing.T) {
 	now := time.Unix(50000, 0)

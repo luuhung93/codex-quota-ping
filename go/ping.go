@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,7 +16,9 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -30,11 +33,37 @@ const (
 )
 
 type config struct {
-	Run           bool   `yaml:"run"`
-	ManagementURL string `yaml:"management-url"`
-	AuthIndex     string `yaml:"auth-index"`
-	Model         string `yaml:"model"`
-	StateFile     string `yaml:"state-file"`
+	Run             bool           `yaml:"run"`
+	ManagementURL   string         `yaml:"management-url"`
+	AuthIndex       string         `yaml:"auth-index"`
+	Model           string         `yaml:"model"`
+	StateFile       string         `yaml:"state-file"`
+	AccountSwitches map[string]any `yaml:",inline"`
+}
+
+func (cfg config) selectedAccounts() []string {
+	if !cfg.Run {
+		return nil
+	}
+	selected := make(map[string]bool)
+	if index := strings.TrimSpace(cfg.AuthIndex); index != "" {
+		selected[index] = true
+	}
+	for field, value := range cfg.AccountSwitches {
+		index, accountField := strings.CutPrefix(field, "account-")
+		enabled, isBool := value.(bool)
+		if _, err := hex.DecodeString(index); accountField && isBool && len(index) == 16 && err == nil {
+			selected[index] = enabled
+		}
+	}
+	var accounts []string
+	for index, enabled := range selected {
+		if enabled {
+			accounts = append(accounts, index)
+		}
+	}
+	slices.Sort(accounts)
+	return accounts
 }
 
 type apiRequest struct {
@@ -62,6 +91,11 @@ type state struct {
 	LastAttemptAt int64  `json:"last_attempt_at,omitempty"`
 }
 
+type savedState struct {
+	state                     // Decode the single-account format from v0.1.x.
+	Accounts map[string]state `json:"accounts"`
+}
+
 var managementClient = &http.Client{
 	Transport:     &http.Transport{},
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
@@ -72,22 +106,22 @@ func (cfg config) validate(key string) error {
 	if err != nil || u.Scheme != "http" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || !net.ParseIP(u.Hostname()).IsLoopback() || u.Port() == "" {
 		return errors.New("management-url must be an HTTP loopback origin with a port")
 	}
-	if key == "" || strings.TrimSpace(cfg.AuthIndex) == "" || strings.TrimSpace(cfg.Model) == "" || !filepath.IsAbs(cfg.StateFile) {
-		return errors.New("run requires CPA_QUOTA_PING_MANAGEMENT_KEY, auth-index, model and an absolute state-file")
+	if key == "" || strings.TrimSpace(cfg.Model) == "" || !filepath.IsAbs(cfg.StateFile) {
+		return errors.New("run requires CPA_QUOTA_PING_MANAGEMENT_KEY, model and an absolute state-file")
 	}
 	return nil
 }
 
-func (cfg config) run(ctx context.Context, key string) {
+func (cfg config) run(ctx context.Context, key string, observedReset *atomic.Int64) {
 	for ctx.Err() == nil {
 		resetAt, err := cfg.tick(ctx, key, time.Now())
 		if resetAt > 0 || err == nil {
-			worker.resetAt.Store(resetAt)
+			observedReset.Store(resetAt)
 		}
 		if err != nil && ctx.Err() == nil {
 			log.Printf("%s: %v", pluginID, err)
 		}
-		timer := time.NewTimer(nextQuotaCheck(time.Now(), worker.resetAt.Load()))
+		timer := time.NewTimer(nextQuotaCheck(time.Now(), observedReset.Load()))
 		select {
 		case <-timer.C:
 		case <-ctx.Done():
@@ -198,22 +232,26 @@ func claimWindow(path, account string, window quotaWindow, allowed bool, now int
 		return false, fmt.Errorf("open quota ping lock: %w", err)
 	}
 	defer lock.Close()
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		if errors.Is(err, syscall.EWOULDBLOCK) {
-			return false, nil
-		}
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
 		return false, fmt.Errorf("lock quota ping state: %w", err)
 	}
-	var old state
+	var saved savedState
 	raw, err := os.ReadFile(path)
 	switch {
 	case err == nil:
-		if json.Unmarshal(raw, &old) != nil || old.AccountID == "" || old.ResetAt <= 0 {
+		if json.Unmarshal(raw, &saved) != nil || (saved.Accounts == nil && (saved.AccountID == "" || saved.ResetAt <= 0)) {
 			return false, errors.New("invalid quota ping state file")
 		}
 	case !errors.Is(err, os.ErrNotExist):
 		return false, fmt.Errorf("read quota ping state: %w", err)
 	}
+	if saved.Accounts == nil {
+		saved.Accounts = make(map[string]state)
+		if saved.AccountID != "" {
+			saved.Accounts[saved.AccountID] = saved.state
+		}
+	}
+	old := saved.Accounts[account]
 	if old.AccountID == account && window.ResetAt <= old.ResetAt {
 		return false, nil
 	}
@@ -228,16 +266,19 @@ func claimWindow(path, account string, window quotaWindow, allowed bool, now int
 	if due {
 		next.LastAttemptAt = now
 	}
-	return due, writeState(path, next)
+	saved.Accounts[account] = next
+	return due, writeState(path, saved.Accounts)
 }
 
-func writeState(path string, next state) error {
+func writeState(path string, accounts map[string]state) error {
 	file, err := os.CreateTemp(filepath.Dir(path), ".quota-ping-")
 	if err != nil {
 		return err
 	}
 	defer os.Remove(file.Name())
-	errWrite := json.NewEncoder(file).Encode(next)
+	errWrite := json.NewEncoder(file).Encode(struct {
+		Accounts map[string]state `json:"accounts"`
+	}{Accounts: accounts})
 	if errWrite == nil {
 		errWrite = file.Sync()
 	}
