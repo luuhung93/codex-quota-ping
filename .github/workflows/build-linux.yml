@@ -32,6 +32,7 @@ jobs:
           docker run --rm -v "$PWD:/src" -w /src/go -e TARGET_ARCH "$BUILD_IMAGE" bash -euo pipefail -c '
             curl -fsSL "https://go.dev/dl/go1.26.5.linux-${TARGET_ARCH}.tar.gz" | tar -C /tmp -xz
             export PATH="/tmp/go/bin:$PATH"
+            export GOFLAGS=-buildvcs=false
             go test -race ./...
             go vet ./...
             CGO_ENABLED=1 go build -trimpath -buildmode=c-shared -o /src/dist/codex-quota-ping.so .
