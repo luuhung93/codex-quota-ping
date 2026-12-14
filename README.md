@@ -15,7 +15,7 @@ plugins:
     - "https://raw.githubusercontent.com/luuhung93/codex-quota-ping/main/registry.json"
 ```
 
-Install **Codex Quota Ping** in the Plugin Store. The v0.1.0 release provides a macOS ARM64 bundle. Complete the credential and worker configuration below after installing.
+Install **Codex Quota Ping** in the Plugin Store. Release v0.1.1 provides bundles for macOS ARM64 and glibc-based Linux on AMD64 and ARM64. Complete the credential and worker configuration below after installing.
 
 ## Build manually
 
