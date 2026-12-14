@@ -51,9 +51,14 @@ func (cfg config) selectedAccounts() []string {
 	}
 	for field, value := range cfg.AccountSwitches {
 		index, accountField := strings.CutPrefix(field, "account-")
-		enabled, isBool := value.(bool)
-		if _, err := hex.DecodeString(index); accountField && isBool && len(index) == 16 && err == nil {
-			selected[index] = enabled
+		if _, err := hex.DecodeString(index); !accountField || len(index) != 16 || err != nil {
+			continue
+		}
+		switch value {
+		case true, "on":
+			selected[index] = true
+		case false, "off":
+			selected[index] = false
 		}
 	}
 	var accounts []string

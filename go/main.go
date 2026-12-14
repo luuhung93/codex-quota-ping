@@ -137,7 +137,7 @@ func handleMethod(method string, raw []byte) ([]byte, error) {
 			}
 		}
 		setWorkers(cfg, key)
-		return []byte(`{"ok":true,"result":{"schema_version":1,"metadata":{"Name":"Codex Quota Ping","Version":"0.2.0","Author":"luuhung93","GitHubRepository":"https://github.com/luuhung93/codex-quota-ping"},"capabilities":{"management_api":true}}}`), nil
+		return []byte(`{"ok":true,"result":{"schema_version":1,"metadata":{"Name":"Codex Quota Ping","Version":"0.2.1","Author":"luuhung93","GitHubRepository":"https://github.com/luuhung93/codex-quota-ping"},"capabilities":{"management_api":true}}}`), nil
 	case "management.register":
 		return []byte(`{"ok":true,"result":{"routes":[{"Method":"GET","Path":"/plugins/codex-quota-ping/status"}],"resources":[{"Path":"/accounts","Menu":"Codex Quota Ping","Description":"Manage Auto Ping for each Codex OAuth credential."}]}}`), nil
 	case "management.handle":

@@ -31,6 +31,11 @@ func TestAccountSwitchesPreserveAndOverrideLegacySelection(t *testing.T) {
 	if got := cfg.selectedAccounts(); !reflect.DeepEqual(got, []string{"0123456789abcdef", "1111111111111111"}) {
 		t.Fatalf("selected accounts = %v", got)
 	}
+	cfg.AccountSwitches["account-abcdefabcdefabcd"] = "off"
+	cfg.AccountSwitches["account-0123456789abcdef"] = "on"
+	if got := cfg.selectedAccounts(); !reflect.DeepEqual(got, []string{"0123456789abcdef", "1111111111111111"}) {
+		t.Fatalf("selected accounts with persisted switches = %v", got)
+	}
 	cfg.Run = false
 	if got := cfg.selectedAccounts(); len(got) != 0 {
 		t.Fatalf("master paused but selected %v", got)

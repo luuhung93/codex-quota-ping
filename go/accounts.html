@@ -75,7 +75,9 @@
       const desired = input.checked;
       input.disabled = true;
       message.textContent = 'Saving…';
-      return request(configPath, { [field]: desired }).then(() => {
+      // CLIProxyAPI drops false values when it first writes a YAML key.
+      const value = field === 'run' ? desired : desired ? 'on' : 'off';
+      return request(configPath, { [field]: value }).then(() => {
         message.textContent = 'Saved.';
       }).catch(error => {
         input.checked = !desired;
@@ -112,7 +114,8 @@
           const toggle = document.createElement('input');
           title.textContent = (account.name || account.label || index) + (disabled ? ' (credential disabled)' : '');
           toggle.type = 'checkbox';
-          toggle.checked = config[field] ?? (config['auth-index'] === index);
+          const value = config[field];
+          toggle.checked = value === undefined ? config['auth-index'] === index : value === true || value === 'on';
           toggle.disabled = disabled && !toggle.checked;
           toggle.onchange = () => saveSwitch(toggle, field, disabled);
           label.append(title, toggle);

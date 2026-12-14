@@ -15,7 +15,7 @@ plugins:
     - "https://raw.githubusercontent.com/luuhung93/codex-quota-ping/main/registry.json"
 ```
 
-Install **Codex Quota Ping** in the Plugin Store. Published bundles are available for macOS ARM64 and glibc-based Linux on AMD64 and ARM64. Per-account controls require v0.2.0 or later.
+Install **Codex Quota Ping** in the Plugin Store. Published bundles are available for macOS ARM64 and glibc-based Linux on AMD64 and ARM64. Use v0.2.1 or later for per-account controls.
 
 ## Build manually
 
@@ -53,6 +53,6 @@ plugins:
 
 Use a model available to the selected Codex accounts that supports reasoning effort `none`. In Management Center, open **Codex Quota Ping** under the plugin menus, or open `/v0/resource/plugins/codex-quota-ping/accounts` on the server. Enter the management key, select the accounts to ping and enable the worker. The page keeps the key in memory for that visit. All new accounts start with Auto Ping off.
 
-The page saves each selection as `account-<auth_index>: true` or `false` under `plugins.configs.codex-quota-ping`. The old `auth-index` stays selected unless its own switch is set to `false`. Set `run: false` to pause every account. The authenticated endpoint `GET /v0/management/plugins/codex-quota-ping/status` reports observed reset times by auth index in UTC.
+The page saves each selection as `account-<auth_index>: "on"` or `"off"` under `plugins.configs.codex-quota-ping`. The old `auth-index` stays selected unless its own switch is set to `"off"`. Set `run: false` to pause every account. The authenticated endpoint `GET /v0/management/plugins/codex-quota-ping/status` reports observed reset times by auth index in UTC.
 
 The state file and its adjacent lock coordinate attempts across reloads and restarts on one machine. Existing single-account state is read on upgrade. The plugin records the window and attempt time before the model request. Each account and window gets at most one attempt, including failed or ambiguous requests. A 10-minute cooldown applies independently to each account even if the reported reset timestamp changes again. Use a single instance unless the instances share one local state file. Keep a backup of the state file before upgrading if you may go back to v0.1.x.

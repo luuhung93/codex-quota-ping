@@ -6,7 +6,7 @@
       "name": "Codex Quota Ping",
       "description": "Sends one small Codex request after an unused five-hour quota window resets.",
       "author": "luuhung93",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "repository": "https://github.com/luuhung93/codex-quota-ping",
       "license": "MIT",
       "tags": ["codex", "quota"]
