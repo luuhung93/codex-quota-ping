@@ -6,36 +6,90 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'">
   <title>Codex Quota Ping</title>
   <style>
-    :root { color-scheme: light dark; font: 1rem/1.5 system-ui, sans-serif; }
-    body { margin: 0; color: CanvasText; background: Canvas; }
-    main { max-width: 42rem; margin: auto; padding: 1.5rem; }
-    label { display: flex; align-items: center; flex-wrap: wrap; gap: .65rem; }
-    input[type=checkbox] { width: 1.1rem; height: 1.1rem; margin: 0; }
-    fieldset { border: 0; margin: 1rem 0; padding: 0; min-width: 0; }
-    legend { padding: 0; font-weight: 600; }
-    ul { padding: 0; margin-top: .5rem; list-style: none; }
-    li label { border-top: 1px solid color-mix(in srgb, CanvasText 20%, Canvas); padding: .65rem 0; }
-    li span { flex: 1 1 12rem; overflow-wrap: anywhere; }
-    small { display: block; margin-top: .3rem; }
+    :root {
+      color-scheme: light dark;
+      font: .9375rem/1.5 system-ui, sans-serif;
+      --surface: Canvas;
+      --page: color-mix(in srgb, CanvasText 4%, Canvas);
+      --border: color-mix(in srgb, CanvasText 17%, Canvas);
+      --muted: color-mix(in srgb, CanvasText 70%, Canvas);
+      --accent: light-dark(#2463c0, #8ab7ff);
+      --error: light-dark(#a32d1f, #ffac9e);
+    }
+    body { margin: 0; color: CanvasText; background: var(--page); }
+    main { max-width: 42rem; margin: auto; padding: clamp(1rem, 4vw, 2rem); }
+    #settings { display: grid; gap: 1rem; }
+    .panel { border: 1px solid var(--border); border-radius: .8rem; background: var(--surface); }
+    .row {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      align-items: center;
+      gap: .4rem 1rem;
+      padding: .85rem 1rem;
+    }
+    label { min-width: 0; overflow-wrap: anywhere; }
+    label, .switch { cursor: pointer; }
+    .worker-label, h2 { font-weight: 650; }
+    h2 { margin: 0; padding: .8rem 1rem; font-size: 1rem; }
+    ul { margin: 0; padding: 0; list-style: none; }
+    li { border-top: 1px solid var(--border); }
+    small { color: var(--muted); }
+    [role=status]:empty { display: none; }
+    .notice { margin: 0 0 1rem; padding: .7rem 1rem; }
+    .feedback { grid-column: 1 / -1; }
+    #setup { color: var(--error); }
+    .switch {
+      appearance: none;
+      display: grid;
+      align-items: center;
+      margin: 0;
+      padding: 0 .2rem;
+      width: 2.65rem;
+      height: 1.5rem;
+      border: 1px solid var(--muted);
+      border-radius: 1rem;
+      background: var(--page);
+      color: CanvasText;
+    }
+    .switch::before {
+      content: "";
+      width: .95rem;
+      height: .95rem;
+      border-radius: 50%;
+      background: currentColor;
+    }
+    .switch:checked { color: Canvas; background: var(--accent); border-color: var(--accent); }
+    .switch:checked::before { justify-self: end; }
+    .switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+    .switch:disabled { opacity: .55; cursor: default; }
+    @media (forced-colors: active) {
+      .switch { appearance: auto; width: 1.25rem; height: 1.25rem; }
+      .switch::before { content: none; }
+    }
     [hidden] { display: none !important; }
   </style>
 </head>
 <body>
   <main>
-    <p id="message" role="status"></p>
-    <section id="settings" hidden>
-      <label><input id="worker" type="checkbox"> Enable quota worker</label>
-      <small id="setup" hidden></small>
-      <fieldset>
-        <legend>Auto Ping by account</legend>
+    <p id="message" class="panel notice" role="status"></p>
+    <div id="settings" hidden>
+      <div class="panel row">
+        <label class="worker-label" for="worker">Enable quota worker</label>
+        <input id="worker" class="switch" type="checkbox" role="switch" aria-describedby="setup">
+        <small id="setup" class="feedback" hidden></small>
+        <small id="worker-feedback" class="feedback" role="status"></small>
+      </div>
+      <section class="panel" aria-labelledby="accounts-title">
+        <h2 id="accounts-title">Auto Ping by account</h2>
         <ul id="accounts"></ul>
-      </fieldset>
-    </section>
+      </section>
+    </div>
   </main>
   <script>
     const message = document.querySelector('#message');
     const settings = document.querySelector('#settings');
     const worker = document.querySelector('#worker');
+    const workerFeedback = document.querySelector('#worker-feedback');
     const setup = document.querySelector('#setup');
     const accounts = document.querySelector('#accounts');
     const configPath = '/v0/management/plugins/codex-quota-ping/config';
@@ -71,17 +125,18 @@
       return response.json();
     }
 
-    function saveSwitch(input, field, locked = false) {
+    function saveSwitch(input, field, feedback, locked = false) {
       const desired = input.checked;
       input.disabled = true;
-      message.textContent = 'Saving…';
+      feedback.textContent = 'Saving…';
       // CLIProxyAPI drops false values when it first writes a YAML key.
       const value = field === 'run' ? desired : desired ? 'on' : 'off';
       return request(configPath, { [field]: value }).then(() => {
-        message.textContent = 'Saved.';
+        feedback.textContent = 'Saved.';
       }).catch(error => {
         input.checked = !desired;
-        message.textContent = error.message;
+        feedback.textContent = error.message;
+        if (!key) message.textContent = error.message;
       }).finally(() => {
         input.disabled = locked && !input.checked;
       });
@@ -99,7 +154,7 @@
         setup.textContent = status.setup_error || '';
         setup.hidden = !status.setup_error;
         worker.disabled = Boolean(status.setup_error) && !worker.checked;
-        worker.onchange = () => saveSwitch(worker, 'run', Boolean(status.setup_error));
+        worker.onchange = () => saveSwitch(worker, 'run', workerFeedback, Boolean(status.setup_error));
         accounts.replaceChildren();
         for (const account of data.files ?? []) {
           const index = account.auth_index;
@@ -109,16 +164,22 @@
           const disabled = account.disabled === true || account.status === 'disabled';
           const item = document.createElement('li');
           const label = document.createElement('label');
-          const title = document.createElement('span');
+          const feedback = document.createElement('small');
           const toggle = document.createElement('input');
-          title.textContent = (account.name || account.label || index) + (disabled ? ' (credential disabled)' : '');
+          item.className = 'row';
+          label.htmlFor = field;
+          label.textContent = (account.name || account.label || index) + (disabled ? ' (credential disabled)' : '');
           toggle.type = 'checkbox';
+          toggle.id = field;
+          toggle.className = 'switch';
+          toggle.setAttribute('role', 'switch');
+          feedback.className = 'feedback';
+          feedback.setAttribute('role', 'status');
           const value = config[field];
           toggle.checked = value === undefined ? config['auth-index'] === index : value === true || value === 'on';
           toggle.disabled = disabled && !toggle.checked;
-          toggle.onchange = () => saveSwitch(toggle, field, disabled);
-          label.append(title, toggle);
-          item.append(label);
+          toggle.onchange = () => saveSwitch(toggle, field, feedback, disabled);
+          item.append(label, toggle, feedback);
           accounts.append(item);
         }
         message.textContent = accounts.children.length ? '' : 'No Codex OAuth accounts were found.';
