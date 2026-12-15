@@ -75,7 +75,8 @@
     <div id="settings" hidden>
       <div class="panel row">
         <label class="worker-label" for="worker">Enable quota worker</label>
-        <input id="worker" class="switch" type="checkbox" role="switch" aria-describedby="setup">
+        <input id="worker" class="switch" type="checkbox" role="switch" aria-describedby="worker-description setup">
+        <small id="worker-description" class="feedback">Pings right after the 5h quota window resets, so a new window starts immediately.</small>
         <small id="setup" class="feedback" hidden></small>
         <small id="worker-feedback" class="feedback" role="status"></small>
       </div>
