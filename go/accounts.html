@@ -9,11 +9,7 @@
     :root { color-scheme: light dark; font: 1rem/1.5 system-ui, sans-serif; }
     body { margin: 0; color: CanvasText; background: Canvas; }
     main { max-width: 42rem; margin: auto; padding: 1.5rem; }
-    h1 { font-size: 1.5rem; margin: 0 0 1.25rem; }
-    form, label { display: flex; align-items: center; flex-wrap: wrap; gap: .65rem; }
-    form > label { flex-basis: 100%; }
-    input, button { font: inherit; }
-    input[type=password], button { padding: .38rem .6rem; }
+    label { display: flex; align-items: center; flex-wrap: wrap; gap: .65rem; }
     input[type=checkbox] { width: 1.1rem; height: 1.1rem; margin: 0; }
     fieldset { border: 0; margin: 1rem 0; padding: 0; min-width: 0; }
     legend { padding: 0; font-weight: 600; }
@@ -26,16 +22,10 @@
 </head>
 <body>
   <main>
-    <h1>Codex Quota Ping</h1>
-    <form id="connect">
-      <label for="management-key">CLIProxyAPI management key</label>
-      <input id="management-key" type="password" autocomplete="off" required>
-      <button type="submit">Load accounts</button>
-    </form>
     <p id="message" role="status"></p>
     <section id="settings" hidden>
       <label><input id="worker" type="checkbox"> Enable quota worker</label>
-      <small id="setup" hidden>Set management-url, model, state-file, and CPA_QUOTA_PING_MANAGEMENT_KEY on the server before starting the worker.</small>
+      <small id="setup" hidden></small>
       <fieldset>
         <legend>Auto Ping by account</legend>
         <ul id="accounts"></ul>
@@ -43,14 +33,25 @@
     </section>
   </main>
   <script>
-    const form = document.querySelector('#connect');
-    const input = document.querySelector('#management-key');
     const message = document.querySelector('#message');
     const settings = document.querySelector('#settings');
     const worker = document.querySelector('#worker');
     const setup = document.querySelector('#setup');
     const accounts = document.querySelector('#accounts');
     const configPath = '/v0/management/plugins/codex-quota-ping/config';
+    function savedManagementKey() {
+      // Management Center stores this only when Remember password is enabled.
+      const prefix = 'enc::v2::';
+      const saved = localStorage.getItem('cli-proxy-auth');
+      if (!saved?.startsWith(prefix)) return '';
+      const mask = new TextEncoder().encode('cli-proxy-api-webui::secure-storage|' + location.host);
+      const bytes = Uint8Array.from(atob(saved.slice(prefix.length)), (char, i) =>
+        char.charCodeAt(0) ^ mask[i % mask.length]);
+      const auth = JSON.parse(new TextDecoder().decode(bytes)).state;
+      if (!auth?.rememberPassword || new URL(auth.apiBase, location.href).origin !== location.origin) return '';
+      return typeof auth.managementKey === 'string' ? auth.managementKey : '';
+    }
+
     let key = '';
 
     async function request(path, patch) {
@@ -63,9 +64,8 @@
       const response = await fetch(path, options);
       if (response.status === 401 || response.status === 403) {
         settings.hidden = true;
-        form.hidden = false;
         key = '';
-        throw new Error('Management key rejected. Enter the key again.');
+        throw new Error('Sign in to Management Center again with Remember password enabled.');
       }
       if (!response.ok) throw new Error('CLIProxyAPI returned HTTP ' + response.status + '.');
       return response.json();
@@ -87,20 +87,19 @@
       });
     }
 
-    form.addEventListener('submit', async event => {
-      event.preventDefault();
-      key = input.value.trim();
-      input.value = '';
-      const submit = form.querySelector('button');
-      submit.disabled = true;
+    async function loadAccounts() {
       message.textContent = 'Loading accounts…';
       try {
-        const [config, data] = await Promise.all([request(configPath), request('/v0/management/auth-files')]);
+        key = savedManagementKey();
+        if (!key) throw new Error('Sign in to Management Center on this server with Remember password enabled.');
+        const [config, data, status] = await Promise.all([
+          request(configPath), request('/v0/management/auth-files'), request('/v0/management/plugins/codex-quota-ping/status')
+        ]);
         worker.checked = config.run === true;
-        const needsSetup = !config['management-url'] || !config.model || !config['state-file'];
-        setup.hidden = !needsSetup;
-        worker.disabled = needsSetup && !worker.checked;
-        worker.onchange = () => saveSwitch(worker, 'run', needsSetup);
+        setup.textContent = status.setup_error || '';
+        setup.hidden = !status.setup_error;
+        worker.disabled = Boolean(status.setup_error) && !worker.checked;
+        worker.onchange = () => saveSwitch(worker, 'run', Boolean(status.setup_error));
         accounts.replaceChildren();
         for (const account of data.files ?? []) {
           const index = account.auth_index;
@@ -123,15 +122,13 @@
           accounts.append(item);
         }
         message.textContent = accounts.children.length ? '' : 'No Codex OAuth accounts were found.';
-        form.hidden = true;
         settings.hidden = false;
       } catch (error) {
         key = '';
         message.textContent = error.message;
-      } finally {
-        submit.disabled = false;
       }
-    });
+    }
+    loadAccounts();
   </script>
 </body>
 </html>

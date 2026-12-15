@@ -15,7 +15,7 @@ plugins:
     - "https://raw.githubusercontent.com/luuhung93/codex-quota-ping/main/registry.json"
 ```
 
-Install **Codex Quota Ping** in the Plugin Store. Published bundles are available for macOS ARM64 and glibc-based Linux on AMD64 and ARM64. Use v0.2.1 or later for per-account controls.
+Install **Codex Quota Ping** in the Plugin Store. Published bundles are available for macOS ARM64 and glibc-based Linux on AMD64 and ARM64. Use v0.2.2 or later to open the account controls directly from Management Center.
 
 ## Build manually
 
@@ -36,7 +36,7 @@ When building from the standalone repository, run the build inside its `go` dire
 
 ## Configure the worker
 
-Create a private state directory writable by the server. Set `CPA_QUOTA_PING_MANAGEMENT_KEY` in the CLIProxyAPI process environment to the current management key. In the server YAML, merge the following into the existing `plugins` block:
+The worker uses the existing server environment variable `MANAGEMENT_PASSWORD`, or `CPA_QUOTA_PING_MANAGEMENT_KEY` if set. If the server only has a hashed YAML management key, give the plugin the corresponding key through its environment and restart CLIProxyAPI. The default management URL is `http://127.0.0.1:8317`, the default model is `gpt-5.6-terra`, and the default state file is `codex-quota-ping/state.json` under the server user’s OS config directory. For a nonstandard port, model, or persistent volume, override these defaults:
 
 ```yaml
 plugins:
@@ -51,7 +51,7 @@ plugins:
       state-file: "/absolute/private/state/directory/codex-quota-ping.json"
 ```
 
-Use a model available to the selected Codex accounts that supports reasoning effort `none`. In Management Center, open **Codex Quota Ping** under the plugin menus, or open `/v0/resource/plugins/codex-quota-ping/accounts` on the server. Enter the management key, select the accounts to ping and enable the worker. The page keeps the key in memory for that visit. All new accounts start with Auto Ping off.
+Use a model available to the selected Codex accounts that supports reasoning effort `none`. In Management Center, open **Codex Quota Ping** under the plugin menus, or open `/v0/resource/plugins/codex-quota-ping/accounts` on the server. Sign in to the same-origin Management Center with **Remember password** enabled. The plugin page uses that saved session to load the account list automatically. Select the accounts to ping and enable the worker. All new accounts start with Auto Ping off.
 
 The page saves each selection as `account-<auth_index>: "on"` or `"off"` under `plugins.configs.codex-quota-ping`. The old `auth-index` stays selected unless its own switch is set to `"off"`. Set `run: false` to pause every account. The authenticated endpoint `GET /v0/management/plugins/codex-quota-ping/status` reports observed reset times by auth index in UTC.
 

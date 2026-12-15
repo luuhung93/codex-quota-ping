@@ -39,6 +39,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -64,7 +65,8 @@ type accountWorker struct {
 
 var workers = struct {
 	sync.Mutex
-	byIndex map[string]*accountWorker
+	byIndex    map[string]*accountWorker
+	setupError string
 }{byIndex: make(map[string]*accountWorker)}
 
 func main() {}
@@ -129,15 +131,15 @@ func handleMethod(method string, raw []byte) ([]byte, error) {
 		if err := yaml.Unmarshal(request.ConfigYAML, &cfg); err != nil {
 			return nil, fmt.Errorf("invalid quota ping configuration")
 		}
-		key := strings.TrimSpace(os.Getenv("CPA_QUOTA_PING_MANAGEMENT_KEY"))
-		if cfg.Run {
-			if err := cfg.validate(key); err != nil {
-				setWorkers(config{}, "")
-				return nil, err
-			}
+		key, setupError := cfg.setup()
+		workers.Lock()
+		workers.setupError = setupError
+		workers.Unlock()
+		if setupError != "" {
+			cfg.Run = false
 		}
 		setWorkers(cfg, key)
-		return []byte(`{"ok":true,"result":{"schema_version":1,"metadata":{"Name":"Codex Quota Ping","Version":"0.2.1","Author":"luuhung93","GitHubRepository":"https://github.com/luuhung93/codex-quota-ping"},"capabilities":{"management_api":true}}}`), nil
+		return []byte(`{"ok":true,"result":{"schema_version":1,"metadata":{"Name":"Codex Quota Ping","Version":"0.2.2","Author":"luuhung93","GitHubRepository":"https://github.com/luuhung93/codex-quota-ping"},"capabilities":{"management_api":true}}}`), nil
 	case "management.register":
 		return []byte(`{"ok":true,"result":{"routes":[{"Method":"GET","Path":"/plugins/codex-quota-ping/status"}],"resources":[{"Path":"/accounts","Menu":"Codex Quota Ping","Description":"Manage Auto Ping for each Codex OAuth credential."}]}}`), nil
 	case "management.handle":
@@ -150,6 +152,9 @@ func handleMethod(method string, raw []byte) ([]byte, error) {
 		}
 		workers.Lock()
 		status := map[string]any{"worker_configured": len(workers.byIndex) > 0}
+		if workers.setupError != "" {
+			status["setup_error"] = workers.setupError
+		}
 		if len(workers.byIndex) > 0 {
 			resets := make(map[string]string, len(workers.byIndex))
 			for index, worker := range workers.byIndex {
@@ -169,6 +174,38 @@ func handleMethod(method string, raw []byte) ([]byte, error) {
 	default:
 		return errorEnvelope("unknown method"), nil
 	}
+}
+
+func (cfg *config) setup() (string, string) {
+	key := strings.TrimSpace(os.Getenv("CPA_QUOTA_PING_MANAGEMENT_KEY"))
+	if key == "" {
+		key = strings.TrimSpace(os.Getenv("MANAGEMENT_PASSWORD"))
+	}
+	if cfg.ManagementURL == "" {
+		cfg.ManagementURL = "http://127.0.0.1:8317"
+	}
+	if cfg.Model == "" {
+		cfg.Model = "gpt-5.6-terra"
+	}
+	if cfg.StateFile == "" {
+		dir, err := os.UserConfigDir()
+		if err != nil {
+			return "", "Set state-file to an absolute path writable by CLIProxyAPI."
+		}
+		cfg.StateFile = filepath.Join(dir, pluginID, "state.json")
+	}
+	if key == "" {
+		return "", "Set MANAGEMENT_PASSWORD or CPA_QUOTA_PING_MANAGEMENT_KEY in the server environment, then restart CLIProxyAPI."
+	}
+	if err := cfg.validate(key); err != nil {
+		return "", err.Error()
+	}
+	if len(cfg.selectedAccounts()) > 0 {
+		if err := os.MkdirAll(filepath.Dir(cfg.StateFile), 0700); err != nil {
+			return "", "The quota state directory is not writable."
+		}
+	}
+	return key, ""
 }
 
 func managementResponse(contentType string, body []byte) ([]byte, error) {
