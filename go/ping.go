@@ -1,5 +1,3 @@
-//go:build darwin || linux || freebsd
-
 package main
 
 import (
@@ -19,7 +17,6 @@ import (
 	"slices"
 	"strings"
 	"sync/atomic"
-	"syscall"
 	"time"
 )
 
@@ -237,7 +234,7 @@ func claimWindow(path, account string, window quotaWindow, allowed bool, now int
 		return false, fmt.Errorf("open quota ping lock: %w", err)
 	}
 	defer lock.Close()
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+	if err := lockState(lock); err != nil {
 		return false, fmt.Errorf("lock quota ping state: %w", err)
 	}
 	var saved savedState

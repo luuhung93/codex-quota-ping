@@ -15,7 +15,7 @@ plugins:
     - "https://raw.githubusercontent.com/luuhung93/codex-quota-ping/main/registry.json"
 ```
 
-Install **Codex Quota Ping** in the Plugin Store. Published bundles are available for macOS ARM64 and glibc-based Linux on AMD64 and ARM64. Use v0.2.2 or later to open the account controls directly from Management Center.
+Install **Codex Quota Ping** in the Plugin Store. Published bundles are available for macOS, glibc-based Linux, and Windows on AMD64 and ARM64. Use v0.2.2 or later to open the account controls directly from Management Center.
 
 ## Build manually
 
@@ -30,7 +30,7 @@ mkdir -p plugins/darwin/arm64
 )
 ```
 
-Linux and FreeBSD use the same source and output `plugins/<GOOS>/<GOARCH>/codex-quota-ping.so`. Keep the file basename `codex-quota-ping`.
+Linux and FreeBSD use the same source and output `plugins/<GOOS>/<GOARCH>/codex-quota-ping.so`. Windows uses `plugins/windows/<GOARCH>/codex-quota-ping.dll` and a compatible C compiler. Keep the file basename `codex-quota-ping`.
 
 When building from the standalone repository, run the build inside its `go` directory and place the built library in the CLIProxyAPI server's plugin directory.
 

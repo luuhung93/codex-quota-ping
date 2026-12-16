@@ -1,4 +1,4 @@
-name: Build Linux plugin bundles
+name: Build plugin bundles
 
 on:
   workflow_dispatch:
@@ -46,5 +46,72 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: linux-${{ matrix.arch }}
+          path: dist/*.zip
+          if-no-files-found: error
+
+  hosted:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15-intel
+            target: darwin_amd64
+            extension: dylib
+          - runner: macos-15
+            target: darwin_arm64
+            extension: dylib
+          - runner: windows-latest
+            target: windows_amd64
+            extension: dll
+            toolchain: x86_64
+            sha256: 3a8a99a53ba23f48e8f9c41214e3170a97aeb1b0b7d9dd2eb4e2c514669a2797
+          - runner: windows-11-arm
+            target: windows_arm64
+            extension: dll
+            toolchain: aarch64
+            sha256: 229e7ee3a76c1a8a1814691508bbd1671976262f7b63b9c260aeac3bad047bc6
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.5'
+          cache-dependency-path: go/go.sum
+      - name: Set up Windows C compiler
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          TOOLCHAIN_ARCH: ${{ matrix.toolchain }}
+          TOOLCHAIN_SHA256: ${{ matrix.sha256 }}
+        run: |
+          $bundle = "llvm-mingw-20261215-ucrt-$env:TOOLCHAIN_ARCH"
+          $archive = Join-Path $env:RUNNER_TEMP "$bundle.zip"
+          Invoke-WebRequest "https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/$bundle.zip" -OutFile $archive
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne $env:TOOLCHAIN_SHA256) { throw "Compiler checksum mismatch" }
+          Expand-Archive $archive -DestinationPath $env:RUNNER_TEMP
+          Join-Path $env:RUNNER_TEMP "$bundle/bin" >> $env:GITHUB_PATH
+          "CC=$env:TOOLCHAIN_ARCH-w64-mingw32-clang" >> $env:GITHUB_ENV
+      - name: Build and verify
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          EXTENSION: ${{ matrix.extension }}
+          CGO_ENABLED: '1'
+        run: |
+          set -euo pipefail
+          test "$(go env GOOS)_$(go env GOARCH)" = "$TARGET"
+          mkdir -p dist
+          library="dist/codex-quota-ping.$EXTENSION"
+          (cd go && go test ./... && go vet ./... && go build -trimpath -buildmode=c-shared -o "../$library" .)
+          if [[ "$EXTENSION" == dll ]]; then
+            (cd go && CPA_TEST_PLUGIN_DLL="../$library" go test -count=1 -run '^TestLoadPluginDLL$')
+          else
+            python3 -c 'import ctypes,sys; ctypes.CDLL(sys.argv[1]).cliproxy_plugin_init' "$library"
+          fi
+          version="$(python3 -c 'import json; print(json.load(open("registry.json"))["plugins"][0]["version"])')"
+          python3 -c 'import pathlib,sys,zipfile; lib=pathlib.Path(sys.argv[1]); z=zipfile.ZipFile(sys.argv[2], "w", zipfile.ZIP_DEFLATED); z.write(lib, lib.name); z.write("LICENSE"); z.close()' "$library" "dist/codex-quota-ping_${version}_${TARGET}.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
           path: dist/*.zip
           if-no-files-found: error
